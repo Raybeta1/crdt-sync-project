@@ -1,18 +1,33 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useDocumentSync } from './hooks/useDocumentSync';
 import type { BlockId, Op } from './types';
 import './App.css';
 
 function App() {
-  const { isConnected, documentState, sendOperation } =
-    useDocumentSync();
+  const {
+    isConnected,
+    documentState,
+    sendOperation,
+    requestAiEdit,
+    aiStatus,
+    aiError,
+  } = useDocumentSync();
 
-  const agentId = useRef(crypto.randomUUID());
+  const [aiInstruction, setAiInstruction] =
+    useState(
+      'Continue this document with one useful paragraph.'
+    );
+
+  const agentId = useRef(
+    crypto.randomUUID()
+  );
+
   const sequence = useRef(0);
 
-  const activeBlocks = documentState.blocks.filter(
-    (block) => !block.isDeleted
-  );
+  const activeBlocks =
+    documentState.blocks.filter(
+      (block) => !block.isDeleted
+    );
 
   const fullText = activeBlocks
     .map((block) => block.text)
@@ -28,7 +43,9 @@ function App() {
       newText.length > fullText.length &&
       newText.startsWith(fullText)
     ) {
-      const insertedText = newText.slice(fullText.length);
+      const insertedText = newText.slice(
+        fullText.length
+      );
 
       let parentId: BlockId | null =
         activeBlocks.at(-1)?.id ?? null;
@@ -61,7 +78,8 @@ function App() {
       newText.length < fullText.length &&
       fullText.startsWith(newText)
     ) {
-      const deleteCount = fullText.length - newText.length;
+      const deleteCount =
+        fullText.length - newText.length;
 
       const blocksToDelete = activeBlocks
         .slice(-deleteCount)
@@ -79,20 +97,43 @@ function App() {
     }
   };
 
+  const isAiThinking =
+    aiStatus === 'thinking';
+
   return (
-    <div style={{ padding: '2rem', fontFamily: 'sans-serif' }}>
+    <div
+      style={{
+        padding: '2rem',
+        fontFamily: 'sans-serif',
+      }}
+    >
       <h1>Real-Time CRDT Editor</h1>
 
-      <div style={{ marginBottom: '1rem', fontWeight: 'bold' }}>
-        Status: {isConnected ? '🟢 Connected' : '🔴 Disconnected'}
+      <div
+        style={{
+          marginBottom: '1rem',
+          fontWeight: 'bold',
+        }}
+      >
+        Status:{' '}
+        {isConnected
+          ? '🟢 Connected'
+          : '🔴 Disconnected'}
       </div>
 
-      <div style={{ display: 'flex', gap: '2rem' }}>
+      <div
+        style={{
+          display: 'flex',
+          gap: '2rem',
+        }}
+      >
         <textarea
           value={fullText}
           onChange={handleType}
           placeholder="Start typing here..."
-          disabled={!isConnected}
+          disabled={
+            !isConnected || isAiThinking
+          }
           style={{
             width: '300px',
             height: '200px',
@@ -108,11 +149,74 @@ function App() {
             border: '1px solid #ccc',
             backgroundColor: '#f9f9f9',
             color: '#333',
+            overflowWrap: 'anywhere',
+            whiteSpace: 'pre-wrap',
+            overflowY: 'auto',
           }}
         >
-          <strong>Live Document State:</strong>
-          <p>{fullText || 'Document is empty'}</p>
+          <strong>
+            Live Document State:
+          </strong>
+
+          <p>
+            {fullText ||
+              'Document is empty'}
+          </p>
         </div>
+      </div>
+
+      <div
+        style={{
+          marginTop: '2rem',
+          maxWidth: '650px',
+        }}
+      >
+        <h2>AI Collaborator</h2>
+
+        <input
+          type="text"
+          value={aiInstruction}
+          onChange={(event) =>
+            setAiInstruction(
+              event.target.value
+            )
+          }
+          disabled={
+            !isConnected || isAiThinking
+          }
+          style={{
+            width: '70%',
+            padding: '0.75rem',
+          }}
+        />
+
+        <button
+          onClick={() =>
+            requestAiEdit(aiInstruction)
+          }
+          disabled={
+            !isConnected ||
+            isAiThinking ||
+            !aiInstruction.trim()
+          }
+          style={{
+            marginLeft: '0.5rem',
+            padding: '0.75rem 1rem',
+            cursor: isAiThinking
+              ? 'wait'
+              : 'pointer',
+          }}
+        >
+          {isAiThinking
+            ? 'AI is writing...'
+            : 'Ask AI to Collaborate'}
+        </button>
+
+        {aiError && (
+          <p style={{ color: '#ff6b6b' }}>
+            {aiError}
+          </p>
+        )}
       </div>
     </div>
   );

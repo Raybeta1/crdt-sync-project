@@ -1,139 +1,316 @@
-import dotenv from 'dotenv';
-dotenv.config({ override: true }); 
+import 'dotenv/config';
 
 import Fastify from 'fastify';
 import ws from 'ws';
+import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { CRDT } from '../engine/crdt';
-import { Op } from '../engine/types';
+import type { CrdtState, Op } from '../engine/types';
+import { generateCollaboratorText } from '../agents/groqAgent';
 
-// 1. Initialize Postgres Pool and Prisma Adapter
-const pool = new Pool({ 
-  connectionString: process.env.DATABASE_URL 
+// 1. Initialize PostgreSQL and Prisma
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
 });
+
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 
 const fastify = Fastify({ logger: true });
 
-let serverCrdt = new CRDT('server-agent');
-let currentDocId = "";
+const serverAgentId = `server-agent-${randomUUID()}`;
+let serverCrdt = new CRDT(serverAgentId);
+let currentDocId = '';
+let aiRequestInProgress = false;
 
-// 2. Debounce Save Logic (3-second buffer)
+// 2. Debounced database saving
 let saveTimeout: NodeJS.Timeout | null = null;
 
 export function scheduleSave() {
   if (saveTimeout) {
     clearTimeout(saveTimeout);
   }
-  
+
   saveTimeout = setTimeout(async () => {
-    if (!currentDocId) return;
+    if (!currentDocId) {
+      return;
+    }
+
     try {
-      const state = serverCrdt.getState(); 
+      const state = serverCrdt.getState();
+
       await prisma.document.update({
         where: { id: currentDocId },
-        data: { state: state as any }
+        data: { state: state as any },
       });
-      fastify.log.info(`Document state saved to DB for ${currentDocId}`);
-    } catch (err) {
-      fastify.log.error('Failed to save document to DB:', err);
+
+      fastify.log.info(
+        `Document state saved to DB for ${currentDocId}`
+      );
+    } catch (error) {
+      fastify.log.error(error, 'Failed to save document to DB');
     }
-  }, 3000); 
+  }, 3000);
 }
 
-// 3. Server Hydration and Database Initialization
+// Send an operation to connected clients
+function broadcastOperation(
+  operation: Op,
+  excludedClient?: ws.WebSocket
+) {
+  wss.clients.forEach((client) => {
+    if (
+      client !== excludedClient &&
+      client.readyState === ws.OPEN
+    ) {
+      client.send(
+        JSON.stringify({
+          type: 'op',
+          op: operation,
+        })
+      );
+    }
+  });
+}
+
+// 3. Hydrate the server from PostgreSQL
 async function initServer() {
   let doc = await prisma.document.findFirst();
-  
+
   if (!doc) {
-    doc = await prisma.document.create({ data: { title: "Master Doc" } });
+    doc = await prisma.document.create({
+      data: { title: 'Master Doc' },
+    });
   }
+
   currentDocId = doc.id;
 
-  // Hydrate in-memory CRDT from DB if state exists
-  if (doc.state && typeof (serverCrdt as any).loadState === 'function') {
-    (serverCrdt as any).loadState(doc.state);
+  if (
+    doc.state &&
+    typeof doc.state === 'object' &&
+    !Array.isArray(doc.state)
+  ) {
+    serverCrdt = new CRDT(
+      serverAgentId,
+      doc.state as unknown as CrdtState
+    );
   }
 
-  console.log(`Loaded document ${currentDocId}`);
+  fastify.log.info(`Loaded document ${currentDocId}`);
 }
 
-// 4. HTTP API Routes (Day 4)
+// 4. HTTP API routes
 fastify.post('/api/documents', async (request, reply) => {
   const body = request.body as { title?: string } | null;
+
   const doc = await prisma.document.create({
-    data: { title: body?.title || "Untitled Document" }
+    data: {
+      title: body?.title || 'Untitled Document',
+    },
   });
+
   return reply.status(201).send(doc);
 });
 
 fastify.get('/api/documents/:id', async (request, reply) => {
   const { id } = request.params as { id: string };
-  const doc = await prisma.document.findUnique({ where: { id } });
-  
+
+  const doc = await prisma.document.findUnique({
+    where: { id },
+  });
+
   if (!doc) {
-    return reply.status(404).send({ error: "Document not found" });
+    return reply.status(404).send({
+      error: 'Document not found',
+    });
   }
-  
+
   return reply.send(doc);
 });
 
-// 5. WebSocket Server Setup
-const wss = new ws.Server({ server: fastify.server });
+// 5. WebSocket server
+const wss = new ws.Server({
+  server: fastify.server,
+});
 
 wss.on('connection', (socket) => {
   fastify.log.info('Client connected to WebSocket');
 
-  // Send current document state on initial connection
-  const currentState = serverCrdt.getState();
-  socket.send(JSON.stringify({ type: 'init', state: currentState }));
+  socket.send(
+    JSON.stringify({
+      type: 'init',
+      state: serverCrdt.getState(),
+    })
+  );
 
-  socket.on('message', (message) => {
+  socket.on('message', async (message) => {
     try {
       const data = JSON.parse(message.toString());
 
+      // Handle normal user operations
       if (data.type === 'op') {
-        const op: Op = data.op;
-        
-        // Apply operation to local CRDT instance
-        // Check for common method names defined in Day 1 (crdt.ts)
-        if (typeof (serverCrdt as any).apply === 'function') {
-          (serverCrdt as any).apply(op);
-        } else if (typeof (serverCrdt as any).applyOp === 'function') {
-          (serverCrdt as any).applyOp(op);
-        } else if (typeof (serverCrdt as any).merge === 'function') {
-          (serverCrdt as any).merge(op);
+        const operation: Op = data.op;
+        const operationApplied =
+          serverCrdt.applyOp(operation);
+
+        if (operationApplied) {
+          broadcastOperation(operation, socket);
+          scheduleSave();
         }
 
-        // Broadcast to all other connected clients
-        wss.clients.forEach((client) => {
-          if (client !== socket && client.readyState === ws.OPEN) {
-            client.send(JSON.stringify({ type: 'op', op }));
-          }
-        });
-        
-        // Schedule DB save
-        scheduleSave();
+        return;
       }
-    } catch (err) {
-      console.error('\n--- WEBSOCKET MESSAGE ERROR ---');
-      console.error(err);
-      console.error('-------------------------------\n');
+
+      // Handle an AI collaborator request
+      if (data.type === 'ai_request') {
+        if (aiRequestInProgress) {
+          socket.send(
+            JSON.stringify({
+              type: 'ai_error',
+              message:
+                'The AI collaborator is already generating text.',
+            })
+          );
+
+          return;
+        }
+
+        const instruction =
+          typeof data.instruction === 'string' &&
+          data.instruction.trim()
+            ? data.instruction.trim()
+            : 'Continue the document naturally.';
+
+        aiRequestInProgress = true;
+
+        socket.send(
+          JSON.stringify({
+            type: 'ai_status',
+            status: 'thinking',
+          })
+        );
+
+        fastify.log.info(
+          'Requesting AI collaborator response'
+        );
+
+        try {
+          const aiText =
+            await generateCollaboratorText(
+              serverCrdt.getText(),
+              instruction
+            );
+
+          if (!aiText) {
+            throw new Error(
+              'The AI returned an empty response.'
+            );
+          }
+
+          const visibleBlocks = serverCrdt
+            .getState()
+            .blocks.filter(
+              (block) => !block.isDeleted
+            );
+
+          let parentId =
+            visibleBlocks.at(-1)?.id ?? null;
+
+          const contribution =
+            `\nAI Collaborator: ${aiText}`;
+
+          for (const character of contribution) {
+            const operation =
+              serverCrdt.localInsert(
+                character,
+                parentId
+              );
+
+            parentId = operation.block.id;
+
+            // AI operations are broadcast to every client,
+            // including the client that requested them.
+            broadcastOperation(operation);
+
+            // Produce a visible typing effect.
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 15);
+            });
+          }
+
+          scheduleSave();
+
+          socket.send(
+            JSON.stringify({
+              type: 'ai_status',
+              status: 'complete',
+            })
+          );
+
+          fastify.log.info(
+            'AI collaborator response applied'
+          );
+        } catch (error) {
+          fastify.log.error(
+            error,
+            'AI collaborator request failed'
+          );
+
+          socket.send(
+            JSON.stringify({
+              type: 'ai_error',
+              message:
+                error instanceof Error
+                  ? error.message
+                  : 'The AI collaborator failed.',
+            })
+          );
+        } finally {
+          aiRequestInProgress = false;
+        }
+      }
+    } catch (error) {
+      fastify.log.error(
+        error,
+        'WebSocket message error'
+      );
+
+      if (socket.readyState === ws.OPEN) {
+        socket.send(
+          JSON.stringify({
+            type: 'server_error',
+            message:
+              'The server could not process the message.',
+          })
+        );
+      }
     }
+  });
+
+  socket.on('close', () => {
+    fastify.log.info(
+      'Client disconnected from WebSocket'
+    );
   });
 });
 
-// 6. Start Fastify Server
+// 6. Start the server
 const start = async () => {
   try {
     await initServer();
-    await fastify.listen({ port: 3000, host: '0.0.0.0' });
-    console.log('Server listening on http://localhost:3000');
-  } catch (err) {
-    fastify.log.error(err);
+
+    await fastify.listen({
+      port: 3000,
+      host: '0.0.0.0',
+    });
+
+    fastify.log.info(
+      'Server listening on http://localhost:3000'
+    );
+  } catch (error) {
+    fastify.log.error(error);
     process.exit(1);
   }
 };
