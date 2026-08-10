@@ -27,6 +27,11 @@ function getWebSocketUrl(): string {
   }
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+
+  if (import.meta.env.DEV) {
+    return `${protocol}//${window.location.hostname}:3000/ws`;
+  }
+
   return `${protocol}//${window.location.host}/ws`;
 }
 

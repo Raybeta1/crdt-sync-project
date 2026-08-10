@@ -66,7 +66,7 @@ The server currently opens the oldest document as the shared master document. Th
 
 5. Open `http://localhost:5173`. Open a second browser window to see realtime collaboration.
 
-Vite proxies `/api` and `/ws` to the backend at `localhost:3000`. For a separately hosted backend, set `VITE_WS_URL` in `frontend/.env` to the complete `ws://` or `wss://` endpoint, including `/ws`.
+Vite proxies `/api` to the backend and connects WebSockets directly to port `3000` on the current hostname. For a separately hosted backend, set `VITE_WS_URL` in `frontend/.env` to the complete `ws://` or `wss://` endpoint, including `/ws`.
 
 ## Commands
 
