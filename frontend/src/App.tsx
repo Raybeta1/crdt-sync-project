@@ -1,224 +1,257 @@
 import { useRef, useState } from 'react';
 import { useDocumentSync } from './hooks/useDocumentSync';
-import type { BlockId, Op } from './types';
+import type { Block, BlockId, Op } from './types';
 import './App.css';
+
+const suggestions = [
+  'Continue the thought',
+  'Make it more concise',
+  'Add a compelling conclusion',
+];
+
+function SparklesIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 2l1.25 4.15a6.7 6.7 0 004.6 4.6L22 12l-4.15 1.25a6.7 6.7 0 00-4.6 4.6L12 22l-1.25-4.15a6.7 6.7 0 00-4.6-4.6L2 12l4.15-1.25a6.7 6.7 0 004.6-4.6L12 2z" />
+    </svg>
+  );
+}
 
 function App() {
   const {
     isConnected,
+    connectionState,
     documentState,
+    documentInfo,
+    onlineCount,
     sendOperation,
     requestAiEdit,
     aiStatus,
-    aiError,
+    error,
+    clearError,
+    pendingOperationCount,
   } = useDocumentSync();
-
-  const [aiInstruction, setAiInstruction] =
-    useState(
-      'Continue this document with one useful paragraph.'
-    );
-
-  const agentId = useRef(
-    crypto.randomUUID()
+  const [aiInstruction, setAiInstruction] = useState(
+    'Continue this document with one useful paragraph.'
   );
-
+  const [agentId] = useState(() => crypto.randomUUID());
   const sequence = useRef(0);
+  const activeBlocks = documentState.blocks.filter((block) => !block.isDeleted);
+  const fullText = activeBlocks.map((block) => block.text).join('');
+  const characterCount = Array.from(fullText).length;
+  const wordCount = fullText.trim() ? fullText.trim().split(/\s+/).length : 0;
+  const isAiThinking = aiStatus === 'thinking';
 
-  const activeBlocks =
-    documentState.blocks.filter(
-      (block) => !block.isDeleted
-    );
+  const handleType = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const nextCharacters = Array.from(event.target.value);
+    const currentCharacters = Array.from(fullText);
+    let prefixLength = 0;
 
-  const fullText = activeBlocks
-    .map((block) => block.text)
-    .join('');
-
-  const handleType = (
-    event: React.ChangeEvent<HTMLTextAreaElement>
-  ) => {
-    const newText = event.target.value;
-
-    // Insertion or paste at the end
-    if (
-      newText.length > fullText.length &&
-      newText.startsWith(fullText)
+    while (
+      prefixLength < currentCharacters.length &&
+      prefixLength < nextCharacters.length &&
+      currentCharacters[prefixLength] === nextCharacters[prefixLength]
     ) {
-      const insertedText = newText.slice(
-        fullText.length
-      );
-
-      let parentId: BlockId | null =
-        activeBlocks.at(-1)?.id ?? null;
-
-      for (const character of insertedText) {
-        const block = {
-          id: {
-            agentId: agentId.current,
-            seq: sequence.current++,
-          },
-          text: character,
-          isDeleted: false,
-          parentId,
-        };
-
-        const operation: Op = {
-          type: 'insert',
-          block,
-        };
-
-        sendOperation(operation);
-        parentId = block.id;
-      }
-
-      return;
+      prefixLength += 1;
     }
 
-    // Backspace from the end
-    if (
-      newText.length < fullText.length &&
-      fullText.startsWith(newText)
+    let suffixLength = 0;
+
+    while (
+      suffixLength < currentCharacters.length - prefixLength &&
+      suffixLength < nextCharacters.length - prefixLength &&
+      currentCharacters[currentCharacters.length - 1 - suffixLength] ===
+        nextCharacters[nextCharacters.length - 1 - suffixLength]
     ) {
-      const deleteCount =
-        fullText.length - newText.length;
+      suffixLength += 1;
+    }
 
-      const blocksToDelete = activeBlocks
-        .slice(-deleteCount)
-        .reverse();
+    const removedCount = currentCharacters.length - prefixLength - suffixLength;
+    const insertedCharacters = nextCharacters.slice(
+      prefixLength,
+      nextCharacters.length - suffixLength
+    );
 
-      for (const block of blocksToDelete) {
-        sendOperation({
-          type: 'delete',
-          block: {
-            ...block,
-            isDeleted: true,
-          },
-        });
-      }
+    for (const block of activeBlocks.slice(prefixLength, prefixLength + removedCount)) {
+      sendOperation({
+        type: 'delete',
+        block: { ...block, isDeleted: true },
+      });
+    }
+
+    let parentId: BlockId | null = activeBlocks[prefixLength - 1]?.id ?? null;
+
+    for (const character of insertedCharacters) {
+      const block: Block = {
+        id: { agentId, seq: sequence.current++ },
+        text: character,
+        isDeleted: false,
+        parentId,
+      };
+      const operation: Op = { type: 'insert', block };
+      sendOperation(operation);
+      parentId = block.id;
     }
   };
 
-  const isAiThinking =
-    aiStatus === 'thinking';
+  const submitAiRequest = () => {
+    if (aiInstruction.trim() && !isAiThinking) {
+      requestAiEdit(aiInstruction.trim());
+    }
+  };
+
+  const syncLabel = !isConnected
+    ? connectionState === 'connecting'
+      ? 'Connecting'
+      : 'Editing offline'
+    : pendingOperationCount > 0
+      ? `Syncing ${pendingOperationCount}`
+      : 'All changes synced';
 
   return (
-    <div
-      style={{
-        padding: '2rem',
-        fontFamily: 'sans-serif',
-      }}
-    >
-      <h1>Real-Time CRDT Editor</h1>
+    <main className="app-shell">
+      <nav className="topbar" aria-label="Application navigation">
+        <a className="brand" href="/" aria-label="SignalDraft home">
+          <span className="brand-mark"><SparklesIcon /></span>
+          <span>SignalDraft</span>
+        </a>
+        <div className="topbar-actions">
+          <span className={`connection-pill ${isConnected ? 'online' : ''}`}>
+            <span className="status-dot" />
+            {connectionState === 'connected' ? 'Live' : connectionState}
+          </span>
+          <span className="avatar" aria-label="Your anonymous collaborator">
+            {agentId.slice(0, 2).toUpperCase()}
+          </span>
+        </div>
+      </nav>
 
-      <div
-        style={{
-          marginBottom: '1rem',
-          fontWeight: 'bold',
-        }}
-      >
-        Status:{' '}
-        {isConnected
-          ? '🟢 Connected'
-          : '🔴 Disconnected'}
-      </div>
-
-      <div
-        style={{
-          display: 'flex',
-          gap: '2rem',
-        }}
-      >
-        <textarea
-          value={fullText}
-          onChange={handleType}
-          placeholder="Start typing here..."
-          disabled={
-            !isConnected || isAiThinking
-          }
-          style={{
-            width: '300px',
-            height: '200px',
-            padding: '1rem',
-          }}
-        />
-
-        <div
-          style={{
-            width: '300px',
-            height: '200px',
-            padding: '1rem',
-            border: '1px solid #ccc',
-            backgroundColor: '#f9f9f9',
-            color: '#333',
-            overflowWrap: 'anywhere',
-            whiteSpace: 'pre-wrap',
-            overflowY: 'auto',
-          }}
-        >
-          <strong>
-            Live Document State:
-          </strong>
-
+      <section className="hero-copy">
+        <div>
+          <span className="eyebrow">Collaborative canvas</span>
+          <h1>{documentInfo?.title ?? 'A document that stays in sync.'}</h1>
           <p>
-            {fullText ||
-              'Document is empty'}
+            Write together in real time, keep working through connection drops,
+            and invite an AI collaborator when you need momentum.
           </p>
         </div>
-      </div>
+        <div className="presence" aria-label={`${onlineCount} collaborators online`}>
+          <span className="presence-faces">
+            <span>Y</span>
+            {onlineCount > 1 && <span>+{onlineCount - 1}</span>}
+          </span>
+          <span><strong>{onlineCount}</strong> online now</span>
+        </div>
+      </section>
 
-      <div
-        style={{
-          marginTop: '2rem',
-          maxWidth: '650px',
-        }}
-      >
-        <h2>AI Collaborator</h2>
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={clearError} aria-label="Dismiss error">×</button>
+        </div>
+      )}
 
-        <input
-          type="text"
-          value={aiInstruction}
-          onChange={(event) =>
-            setAiInstruction(
-              event.target.value
-            )
-          }
-          disabled={
-            !isConnected || isAiThinking
-          }
-          style={{
-            width: '70%',
-            padding: '0.75rem',
-          }}
-        />
+      <section className="workspace">
+        <article className="editor-card">
+          <header className="card-header">
+            <div>
+              <span className="card-kicker">Shared document</span>
+              <h2>Editor</h2>
+            </div>
+            <span className="sync-state" aria-live="polite">
+              <span className={pendingOperationCount > 0 ? 'sync-spinner' : 'sync-check'}>
+                {pendingOperationCount > 0 ? '' : '✓'}
+              </span>
+              {syncLabel}
+            </span>
+          </header>
 
-        <button
-          onClick={() =>
-            requestAiEdit(aiInstruction)
-          }
-          disabled={
-            !isConnected ||
-            isAiThinking ||
-            !aiInstruction.trim()
-          }
-          style={{
-            marginLeft: '0.5rem',
-            padding: '0.75rem 1rem',
-            cursor: isAiThinking
-              ? 'wait'
-              : 'pointer',
-          }}
-        >
-          {isAiThinking
-            ? 'AI is writing...'
-            : 'Ask AI to Collaborate'}
-        </button>
+          <textarea
+            className="document-editor"
+            value={fullText}
+            onChange={handleType}
+            placeholder="Start with an idea…"
+            disabled={isAiThinking}
+            spellCheck="true"
+            aria-label="Collaborative document editor"
+          />
 
-        {aiError && (
-          <p style={{ color: '#ff6b6b' }}>
-            {aiError}
-          </p>
-        )}
-      </div>
-    </div>
+          <footer className="editor-footer">
+            <span>{wordCount} {wordCount === 1 ? 'word' : 'words'}</span>
+            <span>{characterCount} characters</span>
+            {!isConnected && <span className="offline-note">Changes will sync on reconnect</span>}
+          </footer>
+        </article>
+
+        <aside className="side-panel">
+          <section className="ai-card">
+            <div className="ai-heading">
+              <span className="ai-icon"><SparklesIcon /></span>
+              <div>
+                <span className="card-kicker">Writing partner</span>
+                <h2>Ask the collaborator</h2>
+              </div>
+            </div>
+            <p className="ai-description">
+              Give the AI a direction and its contribution will appear live for everyone.
+            </p>
+            <div className="suggestion-list" aria-label="AI prompt suggestions">
+              {suggestions.map((suggestion) => (
+                <button
+                  type="button"
+                  key={suggestion}
+                  onClick={() => setAiInstruction(suggestion)}
+                  disabled={isAiThinking}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+            <textarea
+              className="ai-input"
+              value={aiInstruction}
+              onChange={(event) => setAiInstruction(event.target.value)}
+              onKeyDown={(event) => {
+                if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                  submitAiRequest();
+                }
+              }}
+              disabled={!isConnected || isAiThinking}
+              maxLength={2000}
+              aria-label="Instruction for the AI collaborator"
+            />
+            <button
+              className="ai-submit"
+              type="button"
+              onClick={submitAiRequest}
+              disabled={!isConnected || isAiThinking || !aiInstruction.trim()}
+            >
+              <SparklesIcon />
+              {isAiThinking ? 'Collaborator is writing…' : 'Add AI contribution'}
+            </button>
+            <span className="shortcut-hint">Press Ctrl/⌘ + Enter to send</span>
+          </section>
+
+          <section className="preview-card">
+            <div className="preview-heading">
+              <div>
+                <span className="card-kicker">Rendered view</span>
+                <h2>Live preview</h2>
+              </div>
+              <span className="live-indicator"><span /> Live</span>
+            </div>
+            <div className={`preview-content ${fullText ? '' : 'empty'}`}>
+              {fullText || 'Your shared draft will appear here as you type.'}
+            </div>
+          </section>
+        </aside>
+      </section>
+
+      <footer className="page-footer">
+        <span>CRDT-powered · conflict-free by design</span>
+        <span>Document {documentInfo?.id.slice(0, 8) ?? 'loading'}</span>
+      </footer>
+    </main>
   );
 }
 

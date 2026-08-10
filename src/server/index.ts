@@ -22,7 +22,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 const fastify = Fastify({ logger: true });
-const wss = new WebSocketServer({ server: fastify.server });
+const wss = new WebSocketServer({ server: fastify.server, path: '/ws' });
 
 const serverAgentId = `server-agent-${randomUUID()}`;
 let serverCrdt = new CRDT(serverAgentId);

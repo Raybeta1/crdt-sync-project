@@ -4,7 +4,9 @@ coverage
 frontend/dist
 frontend/node_modules
 *.log
+*.tsbuildinfo
 # Keep environment variables out of version control
 .env
 
+/generated/prisma
 /src/generated/prisma

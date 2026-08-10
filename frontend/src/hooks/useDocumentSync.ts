@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type {
-  BlockId,
-  CrdtState,
-  Op,
-} from '../types';
+import { applyOperations } from '../crdt';
+import type { CrdtState, Op } from '../types';
+
+export type ConnectionState =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting';
 
 type AiStatus = 'idle' | 'thinking';
 
@@ -12,97 +14,41 @@ interface PendingOperation {
   operation: Op;
 }
 
-function sameId(first: BlockId, second: BlockId) {
-  return (
-    first.agentId === second.agentId &&
-    first.seq === second.seq
-  );
+interface DocumentInfo {
+  id: string;
+  title: string;
 }
 
-function applyOperation(
-  state: CrdtState,
-  operation: Op
-): CrdtState {
-  if (operation.type === 'insert') {
-    const alreadyExists = state.blocks.some(
-      (block) =>
-        sameId(block.id, operation.block.id)
-    );
+function getWebSocketUrl(): string {
+  const configuredUrl = import.meta.env.VITE_WS_URL?.trim();
 
-    if (alreadyExists) {
-      return state;
-    }
-
-    const blocks = [...state.blocks];
-
-    if (operation.block.parentId === null) {
-      blocks.unshift(operation.block);
-    } else {
-      const parentIndex = blocks.findIndex(
-        (block) =>
-          sameId(
-            block.id,
-            operation.block.parentId!
-          )
-      );
-
-      if (parentIndex === -1) {
-        return state;
-      }
-
-      blocks.splice(
-        parentIndex + 1,
-        0,
-        operation.block
-      );
-    }
-
-    return { blocks };
+  if (configuredUrl) {
+    return configuredUrl;
   }
 
-  return {
-    blocks: state.blocks.map((block) =>
-      sameId(block.id, operation.block.id)
-        ? { ...block, isDeleted: true }
-        : block
-    ),
-  };
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
 }
 
 export function useDocumentSync() {
-  const [isConnected, setIsConnected] =
-    useState(false);
-
-  const [documentState, setDocumentState] =
-    useState<CrdtState>({
-      blocks: [],
-    });
-
-  const [aiStatus, setAiStatus] =
-    useState<AiStatus>('idle');
-
-  const [aiError, setAiError] =
-    useState<string | null>(null);
-
-  const [
-    pendingOperationCount,
-    setPendingOperationCount,
-  ] = useState(0);
-
+  const [connectionState, setConnectionState] =
+    useState<ConnectionState>('connecting');
+  const [documentState, setDocumentState] = useState<CrdtState>({
+    blocks: [],
+  });
+  const [documentInfo, setDocumentInfo] = useState<DocumentInfo | null>(null);
+  const [onlineCount, setOnlineCount] = useState(1);
+  const [aiStatus, setAiStatus] = useState<AiStatus>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [pendingOperationCount, setPendingOperationCount] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
-
-  const pendingOperationsRef = useRef<
-    PendingOperation[]
-  >([]);
+  const pendingOperationsRef = useRef<PendingOperation[]>([]);
+  const bufferedRemoteOperationsRef = useRef<Op[]>([]);
 
   useEffect(() => {
     let shouldReconnect = true;
-
     let reconnectAttempt = 0;
-
-    let reconnectTimer:
-      | ReturnType<typeof setTimeout>
-      | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const sendPendingOperation = (
       ws: WebSocket,
@@ -118,122 +64,97 @@ export function useDocumentSync() {
     };
 
     const connect = () => {
-      const ws = new WebSocket(
-        'ws://localhost:3000'
-      );
-
+      setConnectionState(reconnectAttempt > 0 ? 'reconnecting' : 'connecting');
+      const ws = new WebSocket(getWebSocketUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
-        setIsConnected(true);
-        setAiError(null);
+        setConnectionState('connected');
+        setError(null);
         reconnectAttempt = 0;
       };
 
       ws.onmessage = (event) => {
-        const message = JSON.parse(event.data);
+        try {
+          const message = JSON.parse(String(event.data));
 
-        if (message.type === 'init') {
-          let restoredState =
-            message.state as CrdtState;
-
-          // Reapply local operations that the server
-          // has not acknowledged yet.
-          for (
-            const pending of
-            pendingOperationsRef.current
-          ) {
-            restoredState = applyOperation(
-              restoredState,
-              pending.operation
+          if (message.type === 'init') {
+            let restoredState = message.state as CrdtState;
+            const operations = pendingOperationsRef.current.map(
+              (pending) => pending.operation
             );
+            const result = applyOperations(restoredState, operations);
+            restoredState = result.state;
+            bufferedRemoteOperationsRef.current = result.pending;
+            setDocumentState(restoredState);
+            setDocumentInfo(message.document ?? null);
+
+            for (const pending of pendingOperationsRef.current) {
+              sendPendingOperation(ws, pending);
+            }
+            return;
           }
 
-          setDocumentState(restoredState);
-
-          // Resend every unacknowledged operation.
-          for (
-            const pending of
-            pendingOperationsRef.current
-          ) {
-            sendPendingOperation(
-              ws,
-              pending
-            );
+          if (message.type === 'op') {
+            setDocumentState((currentState) => {
+              const result = applyOperations(currentState, [
+                ...bufferedRemoteOperationsRef.current,
+                message.op as Op,
+              ]);
+              bufferedRemoteOperationsRef.current = result.pending;
+              return result.state;
+            });
+            return;
           }
 
-          return;
-        }
-
-        if (message.type === 'op') {
-          setDocumentState((currentState) =>
-            applyOperation(
-              currentState,
-              message.op
-            )
-          );
-
-          return;
-        }
-
-        if (message.type === 'op_ack') {
-          pendingOperationsRef.current =
-            pendingOperationsRef.current.filter(
-              (pending) =>
-                pending.messageId !==
-                message.messageId
+          if (message.type === 'op_ack') {
+            pendingOperationsRef.current = pendingOperationsRef.current.filter(
+              (pending) => pending.messageId !== message.messageId
             );
+            setPendingOperationCount(pendingOperationsRef.current.length);
+            return;
+          }
 
-          setPendingOperationCount(
-            pendingOperationsRef.current.length
-          );
+          if (message.type === 'presence') {
+            setOnlineCount(Math.max(1, Number(message.connections) || 1));
+            return;
+          }
 
-          return;
-        }
+          if (message.type === 'ai_status') {
+            setAiStatus(message.status === 'thinking' ? 'thinking' : 'idle');
+            return;
+          }
 
-        if (message.type === 'ai_status') {
-          setAiStatus(
-            message.status === 'thinking'
-              ? 'thinking'
-              : 'idle'
-          );
-
-          return;
-        }
-
-        if (message.type === 'ai_error') {
-          setAiStatus('idle');
-          setAiError(message.message);
+          if (message.type === 'ai_error' || message.type === 'server_error') {
+            setAiStatus('idle');
+            setError(
+              typeof message.message === 'string'
+                ? message.message
+                : 'The server reported an unexpected error.'
+            );
+          }
+        } catch {
+          setError('Received an invalid message from the sync server.');
         }
       };
 
-      ws.onerror = () => {
-        ws.close();
-      };
+      ws.onerror = () => ws.close();
 
       ws.onclose = () => {
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
 
-        setIsConnected(false);
+        setConnectionState('reconnecting');
         setAiStatus('idle');
 
         if (!shouldReconnect) {
           return;
         }
 
-        const delay = Math.min(
-          1000 * 2 ** reconnectAttempt,
-          10000
-        );
-
+        const delay = Math.min(750 * 2 ** reconnectAttempt, 10_000);
         reconnectAttempt += 1;
-
-        reconnectTimer = setTimeout(
-          connect,
-          delay
-        );
+        reconnectTimer = setTimeout(connect, delay);
       };
     };
 
@@ -255,67 +176,54 @@ export function useDocumentSync() {
       messageId: crypto.randomUUID(),
       operation,
     };
+    pendingOperationsRef.current.push(pending);
+    setPendingOperationCount(pendingOperationsRef.current.length);
 
-    pendingOperationsRef.current.push(
-      pending
-    );
-
-    setPendingOperationCount(
-      pendingOperationsRef.current.length
-    );
-
-    // Update the local interface immediately,
-    // even when there is no connection.
     setDocumentState((currentState) =>
-      applyOperation(currentState, operation)
+      applyOperations(currentState, [operation]).state
     );
 
     const ws = wsRef.current;
 
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: 'op',
-          messageId: pending.messageId,
-          op: pending.operation,
-        })
-      );
+      sendOperationMessage(ws, pending);
     }
   };
 
-  const requestAiEdit = (
-    instruction: string
-  ) => {
-    const ws = wsRef.current;
-
-    if (
-      !ws ||
-      ws.readyState !== WebSocket.OPEN
-    ) {
-      setAiError(
-        'Reconnect before requesting an AI contribution.'
-      );
-
-      return;
-    }
-
-    setAiError(null);
-
+  const sendOperationMessage = (ws: WebSocket, pending: PendingOperation) => {
     ws.send(
       JSON.stringify({
-        type: 'ai_request',
-        instruction,
+        type: 'op',
+        messageId: pending.messageId,
+        op: pending.operation,
       })
     );
   };
 
+  const requestAiEdit = (instruction: string) => {
+    const ws = wsRef.current;
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setError('Reconnect before requesting an AI contribution.');
+      return;
+    }
+
+    setError(null);
+    setAiStatus('thinking');
+    ws.send(JSON.stringify({ type: 'ai_request', instruction }));
+  };
+
   return {
-    isConnected,
+    isConnected: connectionState === 'connected',
+    connectionState,
     documentState,
+    documentInfo,
+    onlineCount,
     sendOperation,
     requestAiEdit,
     aiStatus,
-    aiError,
+    error,
+    clearError: () => setError(null),
     pendingOperationCount,
   };
 }
