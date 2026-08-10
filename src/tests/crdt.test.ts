@@ -52,4 +52,58 @@ describe('CRDT Engine', () => {
     userA.localDelete(op1.block.id);
     expect(userA.getText()).toBe('B');
   });
+
+  it('converges when concurrent inserts arrive in different orders', () => {
+    const sourceA = new CRDT('agent-a');
+    const sourceB = new CRDT('agent-b');
+    const first = sourceA.localInsert('A', null);
+    const second = sourceB.localInsert('B', null);
+    const replicaA = new CRDT('replica-a');
+    const replicaB = new CRDT('replica-b');
+
+    replicaA.applyOp(first);
+    replicaA.applyOp(second);
+    replicaB.applyOp(second);
+    replicaB.applyOp(first);
+
+    expect(replicaA.getText()).toBe(replicaB.getText());
+    expect(replicaA.getText()).toBe('AB');
+  });
+
+  it('buffers a delete that arrives before its insert', () => {
+    const source = new CRDT('source');
+    const insert = source.localInsert('A', null);
+    const remove = source.localDelete(insert.block.id);
+    const replica = new CRDT('replica');
+
+    expect(replica.applyOp(remove)).toBe(false);
+    expect(replica.applyOpAndCollect(insert)).toEqual([insert, remove]);
+    expect(replica.getText()).toBe('');
+  });
+
+  it('does not expose mutable internal state', () => {
+    const document = new CRDT('source');
+    document.localInsert('A', null);
+    const snapshot = document.getState();
+
+    snapshot.blocks[0].text = 'mutated';
+
+    expect(document.getText()).toBe('A');
+  });
+
+  it('continues an agent sequence when hydrating existing state', () => {
+    const document = new CRDT('source', {
+      blocks: [
+        {
+          id: { agentId: 'source', seq: 4 },
+          text: 'A',
+          isDeleted: false,
+          parentId: null,
+        },
+      ],
+    });
+
+    expect(document.localInsert('B', { agentId: 'source', seq: 4 }).block.id)
+      .toEqual({ agentId: 'source', seq: 5 });
+  });
 });

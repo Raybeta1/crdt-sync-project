@@ -1,17 +1,48 @@
-// src/engine/crdt.ts
+import type { Block, BlockId, CrdtState, Op } from './types';
 
-import { Block, BlockId, CrdtState, Op } from './types';
+function blockKey(id: BlockId): string {
+  return `${id.agentId}:${id.seq}`;
+}
+
+function compareIds(first: BlockId, second: BlockId): number {
+  if (first.agentId !== second.agentId) {
+    return first.agentId < second.agentId ? -1 : 1;
+  }
+
+  return first.seq - second.seq;
+}
+
+function cloneBlock(block: Block): Block {
+  return {
+    ...block,
+    id: { ...block.id },
+    parentId: block.parentId ? { ...block.parentId } : null,
+  };
+}
+
+function sameOperation(first: Op, second: Op): boolean {
+  return (
+    first.type === second.type &&
+    blockKey(first.block.id) === blockKey(second.block.id)
+  );
+}
 
 export class CRDT {
   private state: CrdtState;
-  public agentId: string;
+  public readonly agentId: string;
   private seq: number;
-  private buffer: Op[] = []; // Our VIP waiting room
+  private buffer: Op[] = [];
 
   constructor(agentId: string, initialState?: CrdtState) {
     this.agentId = agentId;
-    this.state = initialState || { blocks: [] };
-    this.seq = 0;
+    this.state = {
+      blocks: initialState?.blocks.map(cloneBlock) ?? [],
+    };
+    this.seq =
+      this.state.blocks
+        .filter((block) => block.id.agentId === agentId)
+        .reduce((highest, block) => Math.max(highest, block.id.seq + 1), 0);
+    this.reorderBlocks();
   }
 
   private generateId(): BlockId {
@@ -19,105 +50,201 @@ export class CRDT {
   }
 
   public localInsert(text: string, parentId: BlockId | null): Op {
-    const newBlock: Block = {
-      id: this.generateId(),
-      text,
-      isDeleted: false,
-      parentId
+    const operation: Op = {
+      type: 'insert',
+      block: {
+        id: this.generateId(),
+        text,
+        isDeleted: false,
+        parentId: parentId ? { ...parentId } : null,
+      },
     };
-    this.applyInsert(newBlock);
-    this.checkBuffer(); // Check if anyone was waiting for this new block
-    return { type: 'insert', block: newBlock };
+
+    this.applyInsert(operation.block);
+    this.drainBuffer();
+    return operation;
   }
 
   public localDelete(blockId: BlockId): Op {
-    const block = this.state.blocks.find(b => 
-      b.id.agentId === blockId.agentId && b.id.seq === blockId.seq
-    );
-    if (!block || block.isDeleted) throw new Error("Block not found or already deleted");
-    
+    const block = this.findBlock(blockId);
+
+    if (!block || block.isDeleted) {
+      throw new Error('Block not found or already deleted');
+    }
+
     block.isDeleted = true;
-    return { type: 'delete', block };
+    return { type: 'delete', block: cloneBlock(block) };
   }
 
-  public applyOp(op: Op): boolean {
-    if (op.type === 'insert') {
-      if (this.blockExists(op.block.id)) return false;
-      
-      // Check if the parent is in the document
-      const parentExists = op.block.parentId === null || this.blockExists(op.block.parentId);
-      
-      if (parentExists) {
-        this.applyInsert(op.block);
-        this.checkBuffer(); // Check if this new block un-blocked anyone else
-        return true;
-      } else {
-        // Parent isn't here yet. Send to the waiting room.
-        this.buffer.push(op);
-        return false;
-      }
-    } else if (op.type === 'delete') {
-      const block = this.state.blocks.find(b => 
-        b.id.agentId === op.block.id.agentId && b.id.seq === op.block.id.seq
-      );
-      if (block && !block.isDeleted) {
-        block.isDeleted = true;
-        return true;
-      }
+  /**
+   * Applies an operation and returns whether that exact operation was applied.
+   * Use applyOpAndCollect when callers also need operations released from the
+   * dependency buffer.
+   */
+  public applyOp(operation: Op): boolean {
+    return this.applyOpAndCollect(operation).some((applied) =>
+      sameOperation(applied, operation)
+    );
+  }
+
+  /** Applies an operation and returns it plus any buffered operations it unlocks. */
+  public applyOpAndCollect(operation: Op): Op[] {
+    if (this.isAlreadyApplied(operation)) {
+      return [];
     }
-    return false;
+
+    if (!this.canApply(operation)) {
+      if (!this.buffer.some((pending) => sameOperation(pending, operation))) {
+        this.buffer.push({ ...operation, block: cloneBlock(operation.block) });
+      }
+
+      return [];
+    }
+
+    const applied = [this.apply(operation)];
+    applied.push(...this.drainBuffer());
+    return applied;
   }
 
-  private checkBuffer() {
-    let appliedAny = true;
-    while (appliedAny && this.buffer.length > 0) {
-      appliedAny = false;
-      for (let i = 0; i < this.buffer.length; i++) {
-        const op = this.buffer[i];
-        const parentExists = op.block.parentId === null || this.blockExists(op.block.parentId);
-        if (parentExists) {
-          this.applyInsert(op.block);
-          this.buffer.splice(i, 1);
-          appliedAny = true;
-          break; // Restart loop since array size changed
+  private canApply(operation: Op): boolean {
+    if (operation.type === 'delete') {
+      return this.blockExists(operation.block.id);
+    }
+
+    return (
+      operation.block.parentId === null ||
+      this.blockExists(operation.block.parentId)
+    );
+  }
+
+  private isAlreadyApplied(operation: Op): boolean {
+    const existing = this.findBlock(operation.block.id);
+
+    if (operation.type === 'insert') {
+      return Boolean(existing);
+    }
+
+    return existing?.isDeleted ?? false;
+  }
+
+  private apply(operation: Op): Op {
+    if (operation.type === 'insert') {
+      this.applyInsert(operation.block);
+      return { ...operation, block: cloneBlock(operation.block) };
+    }
+
+    const block = this.findBlock(operation.block.id);
+
+    if (!block) {
+      throw new Error('Cannot delete a block that has not been inserted');
+    }
+
+    block.isDeleted = true;
+    return { type: 'delete', block: cloneBlock(block) };
+  }
+
+  private drainBuffer(): Op[] {
+    const applied: Op[] = [];
+    let madeProgress = true;
+
+    while (madeProgress) {
+      madeProgress = false;
+
+      for (let index = 0; index < this.buffer.length; index += 1) {
+        const operation = this.buffer[index];
+
+        if (this.isAlreadyApplied(operation)) {
+          this.buffer.splice(index, 1);
+          index -= 1;
+          continue;
         }
+
+        if (!this.canApply(operation)) {
+          continue;
+        }
+
+        this.buffer.splice(index, 1);
+        applied.push(this.apply(operation));
+        madeProgress = true;
+        break;
       }
     }
+
+    return applied;
   }
 
-  private applyInsert(newBlock: Block) {
-    if (newBlock.parentId === null) {
-      this.state.blocks.unshift(newBlock);
-    } else {
-      const parentIndex = this.state.blocks.findIndex(b => 
-        b.id.agentId === newBlock.parentId!.agentId && 
-        b.id.seq === newBlock.parentId!.seq
-      );
+  private applyInsert(newBlock: Block): void {
+    this.state.blocks.push(cloneBlock(newBlock));
+    this.reorderBlocks();
+  }
 
-      if (parentIndex !== -1) {
-        this.state.blocks.splice(parentIndex + 1, 0, newBlock);
-      } else {
-        // This shouldn't happen anymore if the buffer is working, 
-        // but as a fallback, put it at the end.
-        this.state.blocks.push(newBlock);
-      }
+  /** Produces the same depth-first RGA order regardless of delivery order. */
+  private reorderBlocks(): void {
+    const byParent = new Map<string, Block[]>();
+    const knownIds = new Set(
+      this.state.blocks.map((block) => blockKey(block.id))
+    );
+
+    for (const block of this.state.blocks) {
+      const parentKey =
+        block.parentId && knownIds.has(blockKey(block.parentId))
+          ? blockKey(block.parentId)
+          : 'root';
+      const siblings = byParent.get(parentKey) ?? [];
+      siblings.push(block);
+      byParent.set(parentKey, siblings);
     }
+
+    for (const siblings of byParent.values()) {
+      siblings.sort((first, second) => compareIds(first.id, second.id));
+    }
+
+    const ordered: Block[] = [];
+    const visited = new Set<string>();
+
+    const visit = (block: Block) => {
+      const key = blockKey(block.id);
+
+      if (visited.has(key)) {
+        return;
+      }
+
+      visited.add(key);
+      ordered.push(block);
+
+      for (const child of byParent.get(key) ?? []) {
+        visit(child);
+      }
+    };
+
+    for (const root of byParent.get('root') ?? []) {
+      visit(root);
+    }
+
+    // Keep malformed cyclic data observable instead of silently discarding it.
+    for (const block of this.state.blocks) {
+      visit(block);
+    }
+
+    this.state.blocks = ordered;
+  }
+
+  private findBlock(id: BlockId): Block | undefined {
+    return this.state.blocks.find((block) => blockKey(block.id) === blockKey(id));
   }
 
   private blockExists(id: BlockId): boolean {
-    return this.state.blocks.some(b => 
-      b.id.agentId === id.agentId && b.id.seq === id.seq
-    );
+    return Boolean(this.findBlock(id));
   }
 
   public getText(): string {
     return this.state.blocks
-      .filter(b => !b.isDeleted)
-      .map(b => b.text)
+      .filter((block) => !block.isDeleted)
+      .map((block) => block.text)
       .join('');
   }
 
   public getState(): CrdtState {
-    return this.state;
+    return { blocks: this.state.blocks.map(cloneBlock) };
   }
 }
