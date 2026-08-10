@@ -1,11 +1,23 @@
 {
   "name": "crdt-sync-project",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "A collaborative CRDT document editor with PostgreSQL persistence and an AI writing partner.",
+  "main": "dist/server/index.js",
   "scripts": {
     "dev": "tsx watch src/server/index.ts",
-    "test": "vitest run"
+    "dev:server": "tsx watch src/server/index.ts",
+    "dev:client": "npm --prefix frontend run dev",
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "tsc",
+    "build:client": "npm --prefix frontend run build",
+    "start": "node dist/server/index.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit && npm --prefix frontend exec tsc -- -b --noEmit",
+    "lint": "npm --prefix frontend run lint",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "check": "npm run prisma:validate && npm test && npm run typecheck && npm run lint && npm run build"
   },
   "keywords": [],
   "author": "",
