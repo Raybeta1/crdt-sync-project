@@ -5,11 +5,13 @@ function blockKey(id: BlockId): string {
 }
 
 function compareIds(first: BlockId, second: BlockId): number {
-  if (first.agentId !== second.agentId) {
-    return first.agentId < second.agentId ? -1 : 1;
+  if (first.agentId === second.agentId) {
+    // A later insertion at the same parent represents typing at that cursor,
+    // so it must render before the older continuation.
+    return second.seq - first.seq;
   }
 
-  return first.seq - second.seq;
+  return first.agentId < second.agentId ? -1 : 1;
 }
 
 function cloneBlock(block: Block): Block {

@@ -106,4 +106,15 @@ describe('CRDT Engine', () => {
     expect(document.localInsert('B', { agentId: 'source', seq: 4 }).block.id)
       .toEqual({ agentId: 'source', seq: 5 });
   });
+
+  it('places a later same-agent insertion at the requested cursor', () => {
+    const document = new CRDT('source');
+    const a = document.localInsert('A', null);
+    const b = document.localInsert('B', a.block.id);
+    document.localInsert('C', b.block.id);
+
+    document.localInsert('X', a.block.id);
+
+    expect(document.getText()).toBe('AXBC');
+  });
 });
