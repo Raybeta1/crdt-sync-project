@@ -112,9 +112,16 @@ function App() {
     <main className="app-shell">
       <nav className="topbar" aria-label="Application navigation">
         <a className="brand" href="/" aria-label="SignalDraft home">
-          <span className="brand-mark"><SparklesIcon /></span>
+          <span className="brand-mark" aria-hidden="true">
+            <span />
+          </span>
           <span>SignalDraft</span>
         </a>
+        <div className="nav-links" aria-label="Workspace sections">
+          <a href="#editor">Editor</a>
+          <a href="#collaborator">Collaborator</a>
+          <a href="#preview">Preview</a>
+        </div>
         <div className="topbar-actions">
           <span className={`connection-pill ${isConnected ? 'online' : ''}`}>
             <span className="status-dot" />
@@ -128,11 +135,11 @@ function App() {
 
       <section className="hero-copy">
         <div>
-          <span className="eyebrow">Collaborative canvas</span>
-          <h1>{documentInfo?.title ?? 'A document that stays in sync.'}</h1>
+          <span className="eyebrow"><span /> Multiplayer writing, reimagined</span>
+          <h1>Ideas move faster when everyone is in sync.</h1>
           <p>
-            Write together in real time, keep working through connection drops,
-            and invite an AI collaborator when you need momentum.
+            A fast, focused writing space for people and AI. Every change converges,
+            every collaborator stays current, and momentum never gets lost.
           </p>
         </div>
         <div className="presence" aria-label={`${onlineCount} collaborators online`}>
@@ -152,11 +159,11 @@ function App() {
       )}
 
       <section className="workspace">
-        <article className="editor-card">
+        <article className="editor-card" id="editor">
           <header className="card-header">
             <div>
-              <span className="card-kicker">Shared document</span>
-              <h2>Editor</h2>
+              <span className="card-kicker">Shared document / Editor</span>
+              <h2>{documentInfo?.title ?? 'Loading document…'}</h2>
             </div>
             <span className="sync-state" aria-live="polite">
               <span className={pendingOperationCount > 0 ? 'sync-spinner' : 'sync-check'}>
@@ -184,7 +191,7 @@ function App() {
         </article>
 
         <aside className="side-panel">
-          <section className="ai-card">
+          <section className="ai-card" id="collaborator">
             <div className="ai-heading">
               <span className="ai-icon"><SparklesIcon /></span>
               <div>
@@ -232,7 +239,7 @@ function App() {
             <span className="shortcut-hint">Press Ctrl/⌘ + Enter to send</span>
           </section>
 
-          <section className="preview-card">
+          <section className="preview-card" id="preview">
             <div className="preview-heading">
               <div>
                 <span className="card-kicker">Rendered view</span>
