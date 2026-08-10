@@ -9,7 +9,7 @@ datasource db {
 model Document {
   id        String   @id @default(uuid())
   title     String   @default("Untitled Document")
-  state     Json     @default("{}") 
+  state     Json     @default("{\"blocks\":[]}")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
