@@ -1,13 +1,18 @@
 import Groq from 'groq-sdk';
 
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-});
-
 export async function generateCollaboratorText(
   documentText: string,
   instruction: string
 ): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+
+  if (!apiKey) {
+    throw new Error(
+      'The AI collaborator is not configured. Add GROQ_API_KEY to the server environment.'
+    );
+  }
+
+  const groq = new Groq({ apiKey });
   const completion =
     await groq.chat.completions.create({
       model: 'openai/gpt-oss-20b',
