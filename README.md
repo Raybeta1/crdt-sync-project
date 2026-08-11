@@ -74,6 +74,7 @@ Vite proxies `/api` to the backend and connects WebSockets directly to port `300
 | --- | --- |
 | `npm run dev:server` | Run the realtime server with hot reload |
 | `npm run dev:client` | Run the Vite frontend |
+| `npm start` | Run the compiled backend server |
 | `npm test` | Run server, CRDT, protocol, and browser-reducer tests |
 | `npm run typecheck` | Typecheck backend and frontend |
 | `npm run lint` | Lint the frontend |
