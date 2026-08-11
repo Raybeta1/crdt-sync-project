@@ -20,7 +20,11 @@
     "prisma:migrate": "prisma migrate deploy",
     "check": "npm run prisma:generate && npm run prisma:validate && npm test && npm run typecheck && npm run lint && npm run build"
   },
-  "keywords": [],
+  "keywords": [
+    "crdt",
+    "collaboration",
+    "realtime"
+  ],
   "author": "",
   "license": "ISC",
   "devDependencies": {
