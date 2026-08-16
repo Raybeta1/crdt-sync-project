@@ -461,7 +461,14 @@
 
 .ai-submit:hover:not(:disabled) { transform: translateY(-1px); background: #fff; }
 .ai-submit:disabled, .suggestion-list button:disabled { opacity: 0.38; cursor: not-allowed; }
-.shortcut-hint { display: block; margin-top: 8px; color: #44464e; font-size: 8px; text-align: center; }
+.ai-input-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  color: #44464e;
+  font-size: 8px;
+}
 
 .preview-heading { justify-content: space-between; gap: 14px; }
 .live-indicator { gap: 5px; color: #549d7a; font-size: 8px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }

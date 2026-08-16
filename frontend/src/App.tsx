@@ -237,7 +237,10 @@ function App() {
               <SparklesIcon />
               {isAiThinking ? 'Collaborator is writing…' : 'Add AI contribution'}
             </button>
-            <span className="shortcut-hint">Press Ctrl/⌘ + Enter to send</span>
+            <div className="ai-input-meta">
+              <span>Press Ctrl/⌘ + Enter to send</span>
+              <span>{aiInstruction.length}/2000</span>
+            </div>
           </section>
 
           <section className="preview-card" id="preview">
