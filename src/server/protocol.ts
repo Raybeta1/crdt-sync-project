@@ -12,7 +12,7 @@ function isBlockId(value: unknown): value is BlockId {
   return (
     isRecord(value) &&
     typeof value.agentId === 'string' &&
-    value.agentId.length > 0 &&
+    value.agentId.trim().length > 0 &&
     value.agentId.length <= 200 &&
     Number.isSafeInteger(value.seq) &&
     Number(value.seq) >= 0

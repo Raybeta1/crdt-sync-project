@@ -46,4 +46,24 @@ describe('WebSocket protocol', () => {
     expect(isCrdtState({ blocks: [operation.block] })).toBe(true);
     expect(isCrdtState({})).toBe(false);
   });
+
+  it('rejects whitespace-only agent identifiers', () => {
+    const invalidOperation = {
+      ...operation,
+      block: {
+        ...operation.block,
+        id: { agentId: '   ', seq: 0 },
+      },
+    };
+
+    expect(() =>
+      parseClientMessage(
+        JSON.stringify({
+          type: 'op',
+          messageId: 'message-1',
+          op: invalidOperation,
+        })
+      )
+    ).toThrow('Operation message is invalid.');
+  });
 });
