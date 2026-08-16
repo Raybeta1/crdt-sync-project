@@ -209,6 +209,7 @@ function App() {
                   key={suggestion}
                   onClick={() => setAiInstruction(suggestion)}
                   disabled={isAiThinking}
+                  aria-pressed={aiInstruction === suggestion}
                 >
                   {suggestion}
                 </button>
