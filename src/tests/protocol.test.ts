@@ -33,6 +33,7 @@ describe('WebSocket protocol', () => {
     'not-json',
     JSON.stringify({ type: 'unknown' }),
     JSON.stringify({ type: 'op', messageId: '', op: operation }),
+    JSON.stringify({ type: 'op', messageId: '   ', op: operation }),
     JSON.stringify({
       type: 'op',
       messageId: 'message-1',

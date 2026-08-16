@@ -62,7 +62,7 @@ export function parseClientMessage(raw: string): ClientMessage {
   if (value.type === 'op') {
     if (
       typeof value.messageId !== 'string' ||
-      value.messageId.length === 0 ||
+      value.messageId.trim().length === 0 ||
       value.messageId.length > 200 ||
       !isOperation(value.op)
     ) {
