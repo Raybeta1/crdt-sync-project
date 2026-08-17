@@ -67,4 +67,22 @@ describe('WebSocket protocol', () => {
       )
     ).toThrow('Operation message is invalid.');
   });
+
+  it.each([
+    { type: 'insert', isDeleted: true },
+    { type: 'delete', isDeleted: false },
+  ])('rejects inconsistent $type tombstone flags', ({ type, isDeleted }) => {
+    expect(() =>
+      parseClientMessage(
+        JSON.stringify({
+          type: 'op',
+          messageId: 'message-1',
+          op: {
+            type,
+            block: { ...operation.block, isDeleted },
+          },
+        })
+      )
+    ).toThrow('Operation message is invalid.');
+  });
 });

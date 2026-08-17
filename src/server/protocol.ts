@@ -31,10 +31,13 @@ function isBlock(value: unknown): value is Block {
 }
 
 function isOperation(value: unknown): value is Op {
+  if (!isRecord(value) || !isBlock(value.block)) {
+    return false;
+  }
+
   return (
-    isRecord(value) &&
-    (value.type === 'insert' || value.type === 'delete') &&
-    isBlock(value.block)
+    (value.type === 'insert' && !value.block.isDeleted) ||
+    (value.type === 'delete' && value.block.isDeleted)
   );
 }
 
