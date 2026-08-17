@@ -4,6 +4,10 @@ import { describe, it, expect } from 'vitest';
 import { CRDT } from '../engine/crdt';
 
 describe('CRDT Engine', () => {
+  it('rejects an empty local agent identifier', () => {
+    expect(() => new CRDT('   ')).toThrow('Agent ID must not be empty');
+  });
+
   it('should apply local inserts and render text', () => {
     const userA = new CRDT('userA');
     const op1 = userA.localInsert('H', null);

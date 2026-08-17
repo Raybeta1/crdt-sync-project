@@ -36,6 +36,10 @@ export class CRDT {
   private buffer: Op[] = [];
 
   constructor(agentId: string, initialState?: CrdtState) {
+    if (!agentId.trim()) {
+      throw new Error('Agent ID must not be empty');
+    }
+
     this.agentId = agentId;
     this.state = {
       blocks: initialState?.blocks.map(cloneBlock) ?? [],
