@@ -40,6 +40,14 @@ export class CRDT {
       throw new Error('Agent ID must not be empty');
     }
 
+    if (
+      initialState?.blocks.some(
+        (block) => !Number.isSafeInteger(block.id.seq) || block.id.seq < 0
+      )
+    ) {
+      throw new Error('Block sequence must be a non-negative safe integer');
+    }
+
     this.agentId = agentId;
     this.state = {
       blocks: initialState?.blocks.map(cloneBlock) ?? [],
