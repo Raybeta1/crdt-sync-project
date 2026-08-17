@@ -70,6 +70,10 @@ export class CRDT {
   }
 
   public localInsert(text: string, parentId: BlockId | null): Op {
+    if (!text) {
+      throw new Error('Inserted text must not be empty');
+    }
+
     const operation: Op = {
       type: 'insert',
       block: {
