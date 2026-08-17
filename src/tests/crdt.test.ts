@@ -4,6 +4,48 @@ import { describe, it, expect } from 'vitest';
 import { CRDT } from '../engine/crdt';
 
 describe('CRDT Engine', () => {
+  it('rejects an empty local agent identifier', () => {
+    expect(() => new CRDT('   ')).toThrow('Agent ID must not be empty');
+  });
+
+  it('rejects invalid sequence numbers in hydrated state', () => {
+    expect(
+      () =>
+        new CRDT('source', {
+          blocks: [
+            {
+              id: { agentId: 'source', seq: -1 },
+              text: 'A',
+              isDeleted: false,
+              parentId: null,
+            },
+          ],
+        })
+    ).toThrow('Block sequence must be a non-negative safe integer');
+  });
+
+  it('rejects duplicate block IDs in hydrated state', () => {
+    const block = {
+      id: { agentId: 'source', seq: 0 },
+      text: 'A',
+      isDeleted: false,
+      parentId: null,
+    };
+
+    expect(
+      () => new CRDT('source', { blocks: [block, { ...block, text: 'B' }] })
+    ).toThrow('Hydrated state must not contain duplicate block IDs');
+  });
+
+  it('rejects empty local insertions', () => {
+    const document = new CRDT('source');
+
+    expect(() => document.localInsert('', null)).toThrow(
+      'Inserted text must not be empty'
+    );
+    expect(document.getState().blocks).toEqual([]);
+  });
+
   it('should apply local inserts and render text', () => {
     const userA = new CRDT('userA');
     const op1 = userA.localInsert('H', null);

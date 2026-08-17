@@ -36,6 +36,24 @@ export class CRDT {
   private buffer: Op[] = [];
 
   constructor(agentId: string, initialState?: CrdtState) {
+    if (!agentId.trim()) {
+      throw new Error('Agent ID must not be empty');
+    }
+
+    if (
+      initialState?.blocks.some(
+        (block) => !Number.isSafeInteger(block.id.seq) || block.id.seq < 0
+      )
+    ) {
+      throw new Error('Block sequence must be a non-negative safe integer');
+    }
+
+    const hydratedIds = initialState?.blocks.map((block) => blockKey(block.id)) ?? [];
+
+    if (new Set(hydratedIds).size !== hydratedIds.length) {
+      throw new Error('Hydrated state must not contain duplicate block IDs');
+    }
+
     this.agentId = agentId;
     this.state = {
       blocks: initialState?.blocks.map(cloneBlock) ?? [],
@@ -52,6 +70,10 @@ export class CRDT {
   }
 
   public localInsert(text: string, parentId: BlockId | null): Op {
+    if (!text) {
+      throw new Error('Inserted text must not be empty');
+    }
+
     const operation: Op = {
       type: 'insert',
       block: {
