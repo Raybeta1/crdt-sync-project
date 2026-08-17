@@ -48,6 +48,12 @@ export class CRDT {
       throw new Error('Block sequence must be a non-negative safe integer');
     }
 
+    const hydratedIds = initialState?.blocks.map((block) => blockKey(block.id)) ?? [];
+
+    if (new Set(hydratedIds).size !== hydratedIds.length) {
+      throw new Error('Hydrated state must not contain duplicate block IDs');
+    }
+
     this.agentId = agentId;
     this.state = {
       blocks: initialState?.blocks.map(cloneBlock) ?? [],

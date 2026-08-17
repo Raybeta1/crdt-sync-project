@@ -24,6 +24,19 @@ describe('CRDT Engine', () => {
     ).toThrow('Block sequence must be a non-negative safe integer');
   });
 
+  it('rejects duplicate block IDs in hydrated state', () => {
+    const block = {
+      id: { agentId: 'source', seq: 0 },
+      text: 'A',
+      isDeleted: false,
+      parentId: null,
+    };
+
+    expect(
+      () => new CRDT('source', { blocks: [block, { ...block, text: 'B' }] })
+    ).toThrow('Hydrated state must not contain duplicate block IDs');
+  });
+
   it('should apply local inserts and render text', () => {
     const userA = new CRDT('userA');
     const op1 = userA.localInsert('H', null);
